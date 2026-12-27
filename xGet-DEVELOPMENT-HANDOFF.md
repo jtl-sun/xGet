@@ -107,3 +107,20 @@ YouTube multi-item functionality remains unchanged.
 No existing cookies, sessions, downloads, `.aria2` state or configuration are
 removed by installation. Test with `python3 -m unittest discover -s tests -v`.
 Do not claim live HTTP or peer connectivity tests from offline mocks.
+
+## xGet 2.17.0 (2026-12-28)
+
+- Based on official 2.16.0 code, preserving multi-YouTube URL/playlist batch logic.
+- Added Torrent engine selection (aria2 terminal / optional qBittorrent libtorrent handoff),
+  protected by explicit menu choices and persisted in xget-settings.json.
+- Added manual aria2 package-manager refresh on Windows/Ubuntu and version warnings.
+- Changed aria2 summaries from 1s to 15s; introduced configurable 180s no-progress
+  stop via `--bt-stop-timeout`, with no claim that stopped transfers are complete.
+- Improved explicit EJS upgrade during existing manual YouTube Refresh.
+- Updated installation scripts so installed aria2 can be upgraded when available.
+- Regression tests cover option compatibility, engine switching, installer commands,
+  cancellation, no automatic refresh, and YouTube batch invariant.
+- Preserve cookies.txt, archives, downloads, user settings and .aria2 resume files.
+- Upstream latest at preparation time: aria2 1.37.0, yt-dlp 2026.12.12,
+  qBittorrent 5.3.2. Runtime updates use system package managers/pip.
+- Real Windows/Ubuntu downloads require testing: a 0B/s swarm is not proof of old code.
