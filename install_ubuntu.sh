@@ -6,6 +6,10 @@ bin_dir="$HOME/.local/bin"
 echo "xGet Ubuntu installer"
 sudo apt-get update
 sudo apt-get install -y python3 python3-venv python3-tk aria2 ffmpeg curl unzip
+# Reinstalling via apt also upgrades an installed aria2 to the newest distro candidate.
+# It may be older than the official 1.37.0 release on a given Ubuntu version.
+sudo apt-get install -y --only-upgrade aria2
+aria2c --version | head -n 1 || true
 mkdir -p "$install_dir" "$bin_dir"
 # Replace only program files. Preserve user data and existing cookies.
 if [ "$source_dir/xget.py" != "$install_dir/xget.py" ]; then
@@ -16,7 +20,7 @@ if [ -f "$source_dir/cookies.txt" ] && [ ! -e "$install_dir/cookies.txt" ]; then
 fi
 python3 -m venv "$install_dir/venv"
 python="$install_dir/venv/bin/python"
-"$python" -m pip install --upgrade pip --pre "yt-dlp[default]" requests beautifulsoup4
+"$python" -m pip install --upgrade pip --pre "yt-dlp[default]" "yt-dlp-ejs" requests beautifulsoup4
 # Validate using the same core, without relying on a reloaded shell PATH.
 "$python" - "$install_dir/xget.py" <<'PY'
 import importlib.util

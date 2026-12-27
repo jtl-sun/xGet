@@ -27,6 +27,15 @@ foreach ($package in $packages) {
     }
 }
 
+# xGet 2.17: repair outdated installed aria2 rather than skipping all updates.
+# winget returns a non-zero code when no matching upgrade is available on some versions.
+# Do not turn that into a failed xGet installation; report the installed state.
+Write-Host "Checking for an aria2 engine upgrade..." -ForegroundColor Cyan
+& winget upgrade --id "aria2.aria2" --exact --accept-source-agreements --accept-package-agreements --silent
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "aria2 upgrade was not applied (may already be current). Use xGet menu 13 to retry." -ForegroundColor Yellow
+}
+
 $installDir = Join-Path $env:LOCALAPPDATA "xGet"
 $binDir = Join-Path $env:LOCALAPPDATA "xGet\bin"
 $venvDir = Join-Path $installDir ".venv"
@@ -58,7 +67,7 @@ $venvPython = Join-Path $venvDir "Scripts\python.exe"
 if (-not (Test-Path $venvPython)) {
     throw "Failed to create the xGet Python environment: $venvPython"
 }
-& $venvPython -m pip install --upgrade pip --pre "yt-dlp[default]" requests beautifulsoup4
+& $venvPython -m pip install --upgrade pip --pre "yt-dlp[default]" "yt-dlp-ejs" requests beautifulsoup4
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to install the xGet Python modules. Check your internet connection and try again."
 }

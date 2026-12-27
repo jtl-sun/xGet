@@ -1,4 +1,4 @@
-# xGet 2.16.0
+# xGet 2.17.0
 
 xGet is a menu-driven integrated terminal downloader for Windows and Ubuntu.
 
@@ -148,6 +148,8 @@ xget
 9. Refresh YouTube components (manual)
 10. Set storage locations
 11. Set Torrent preferences (limits, seeding, peers)
+12. Choose Torrent engine (aria2 / qBittorrent)
+13. Refresh Torrent engine (manual)
 0. Exit
 ```
 
@@ -214,7 +216,7 @@ xget --check
 ```
 
 `ffmpeg`, `yt_dlp`, and the website mirror modules should display `[OK]`.
-`aria2c` is required only for Torrent and Magnet downloads. Website mirroring
+`aria2c` is needed for aria2 Torrent downloads, but you can select qBittorrent instead. Website mirroring
 does not require `wget`.
 
 ## Public Cloud Sharing URLs
@@ -344,3 +346,50 @@ metadata or unsupported BitTorrent v2 torrents are distinct problems.
 xGet. Real-site authentication and live peer availability cannot be verified
 by offline unit tests; try a known legal public Torrent and a public direct
 file link on both supported operating systems.
+
+## 2.17.0 — Torrent and YouTube engine maintenance (2026-12-28)
+
+This release retains **all existing multi-URL, playlist/channel, MP4/M4A/MP3,
+YouTube download archive, 5-error cutoff and resume behavior**. It does not bundle
+or redistribute yt-dlp, aria2, qBittorrent, FFmpeg, or Deno binaries.
+
+- **Menu 9: YouTube Refresh** (manual confirmation) upgrades Deno and pip
+  `yt-dlp[default]` + `yt-dlp-ejs` within xGet's Python environment. On a clean
+  reinstall, Windows and Ubuntu installers also install the current available
+  versions. Restart xGet after refreshing.
+- **Menu 12: Choose Torrent engine** defaults to aria2 (terminal progress); can
+  select an already installed **qBittorrent/libtorrent** backend. For this option,
+  xGet hands `.torrent`/Magnet sources to qBittorrent's UI using its supported
+  `--save-path` option; it does **not** claim to monitor or complete them. It never
+  installs qBittorrent or launches it without a direct user-selected action.
+  BitTorrent **v2-only** input requires qBittorrent; v1 and compatible hybrid
+  torrents can still be handled in the terminal through aria2.
+- **Menu 13: Refresh Torrent engine** checks the installed aria2 version and,
+  *with explicit confirmation*, uses `winget upgrade` on Windows or the
+  distribution's `apt-get install --only-upgrade` on Ubuntu. The package manager
+  might offer an older release, especially on Ubuntu. The official aria2 release
+  at build time is **1.37.0**. Update qBittorrent separately through its updater.
+- aria2 now emits a summary every **15 seconds** instead of flooding the console
+  once per second. A configurable **180-second default no-transfer timeout**
+  prevents an idle torrent from sitting at 0% indefinitely, retaining `.aria2`
+  resume state and all existing files. In menu 12, enter `0` to disable it.
+  Tracker connection timeout is shortened to 15 seconds. This does *not* create
+  peers or guarantee data availability. A 0B/s Torrent can be caused by dead
+  trackers, zero usable seeders, firewall/NAT/UDP restrictions, or missing pieces.
+  A zero-exit-code from a stopped aria2 session is **not** claimed to prove that
+  all torrent files were downloaded.
+- **Menu 7** reports installed aria2 version and chosen Torrent backend. Upgrading
+  the package-manager runtime is a separate explicit action; updating xGet
+  source code alone does not upgrade binaries on an already installed PC.
+
+**Upgrade (Windows):** extract this ZIP and run `INSTALL-xGet.bat`. The installer
+checks requirements and updates available aria2 packages instead of merely
+skipping an already installed outdated version. **Upgrade (Ubuntu):** run
+`./install_ubuntu.sh`; its apt install/upgrade follows the configured Ubuntu
+package sources. Windows/Ubuntu use the same `xget.py`, preserve all saved
+credentials/cookies, download archives, `.aria2` resume state and files.
+
+**Limitations:** Any torrent whose peers have none of the missing pieces remains
+undownloadable regardless of client version. qBittorrent needs to be installed
+separately to use its modern engine. Live peer-connected Torrent transfers and
+YouTube service restrictions cannot be simulated by unit tests.

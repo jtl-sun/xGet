@@ -23,8 +23,10 @@ from urllib.parse import parse_qs, unquote, urlencode, urljoin, urlparse, urlunp
 
 
 APP_NAME = "xGet"
-VERSION = "2.16.0"
+VERSION = "2.17.0"
 DENO_MIN_VERSION = (2, 3, 0)
+ARIA2_RECOMMENDED_VERSION = (1, 37, 0)
+TORRENT_IDLE_TIMEOUT_DEFAULT = 180  # seconds with zero torrent download speed
 YOUTUBE_ERROR_LIMIT = 5
 HTTP_RE = re.compile(r"^https?://", re.IGNORECASE)
 MAGNET_RE = re.compile(r"^magnet:\?xt=urn:", re.IGNORECASE)
@@ -213,14 +215,19 @@ def ensure_web_modules():
         return None
 
 
-def run(command: list[str], cwd: Path | None = None) -> bool:
+def run(command: list[str], cwd: Path | None = None, torrent_job: bool = False) -> bool:
     print("\nCommand:")
     print(" ".join(f'"{part}"' if " " in part else part for part in command))
     print()
     try:
         result = subprocess.run(command, cwd=str(cwd) if cwd else None, check=False)
         if result.returncode == 0:
-            print("\n[DONE] The operation completed successfully.")
+            if torrent_job:
+                print("\n[INFO] The Torrent engine exited without an error.")
+                print("[INFO] If the swarm had no available seeds, files may remain incomplete.")
+                print("[INFO] Check aria2 logs and the downloaded files before assuming completion.")
+            else:
+                print("\n[DONE] The operation completed successfully.")
             return True
         print(f"\n[FAILED] Process exit code: {result.returncode}")
         executable = Path(command[0]).name.lower()
@@ -519,8 +526,107 @@ def aria2_base(output: Path) -> list[str] | None:
         "--file-allocation=none",
         "--auto-file-renaming=true",
         "--console-log-level=notice",
-        "--summary-interval=1",
+        "--summary-interval=15",
     ]
+
+
+
+def aria2_version(path: str | None = None) -> str | None:
+    """Report the installed aria2 version without touching the network."""
+    executable = path or tool_path("aria2c")
+    if not executable:
+        return None
+    try:
+        result = subprocess.run([executable, "--version"], capture_output=True, text=True,
+                                errors="replace", timeout=10, check=False)
+        match = re.search(r"aria2 version (\d+\.\d+\.\d+)", result.stdout)
+        return match.group(1) if result.returncode == 0 and match else None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def torrent_engine() -> str:
+    """Explicit user preference; aria2 remains the cross-platform terminal default."""
+    value = load_settings().get("torrent_engine", "aria2")
+    return value if value in ("aria2", "qbittorrent") else "aria2"
+
+
+def torrent_idle_timeout() -> int:
+    """Stop inactive aria2 sessions, retaining data and .aria2 resume files."""
+    value = load_settings().get("torrent_idle_timeout", TORRENT_IDLE_TIMEOUT_DEFAULT)
+    try:
+        integer = int(value)
+        if str(value).strip() != str(integer) or integer < 0 or integer > 3600:
+            raise ValueError
+        return integer
+    except (ValueError, TypeError):
+        return TORRENT_IDLE_TIMEOUT_DEFAULT
+
+
+def configure_torrent_engine() -> None:
+    """Switch modern BitTorrent backend without impacting YouTube or other settings."""
+    print("\nTorrent download engine")
+    print("  1. aria2 (terminal progress; supports v1 and compatible hybrid torrents)")
+    print("  2. qBittorrent (libtorrent engine; progress continues in qBittorrent)")
+    print(f"  Current: {torrent_engine()}")
+    selection = ask("Select engine (1 or 2)", "1" if torrent_engine() == "aria2" else "2")
+    if selection not in ("1", "2"):
+        print("[CANCELLED] Invalid engine selection; no settings were changed.")
+        return
+    chosen = "aria2" if selection == "1" else "qbittorrent"
+    if chosen == "qbittorrent" and not find_qbittorrent():
+        print("[WARNING] qBittorrent is not installed or cannot be found.")
+        print("[INFO] Install the current release from https://www.qbittorrent.org/ first.")
+        return
+    raw_timeout = ask("aria2 inactivity stop (seconds: 0=off, max=3600)", str(torrent_idle_timeout()))
+    if not re.fullmatch(r"(?:0|[1-9]\d{0,3})", raw_timeout) or int(raw_timeout) > 3600:
+        print("[CANCELLED] Invalid inactivity timeout; no settings were changed.")
+        return
+    if ask("Save Torrent engine settings? (y/N)", "N").lower() != "y":
+        print("[CANCELLED] No settings were changed.")
+        return
+    settings = load_settings()
+    settings["torrent_engine"] = chosen
+    settings["torrent_idle_timeout"] = int(raw_timeout)
+    if save_settings(settings):
+        print(f"[DONE] Torrent engine: {chosen}; aria2 inactivity stop: {raw_timeout}s")
+        print("[INFO] Existing downloads and resume files were not changed.")
+
+
+def refresh_torrent_engine() -> None:
+    """Opt-in package-manager upgrade; never touch torrents or resume metadata."""
+    existing = aria2_version()
+    print("\nTorrent Engine Refresh (manual)")
+    print(f"[INFO] Current aria2: {existing or 'not detected'}")
+    print("[INFO] Current official aria2 release at build time: 1.37.0")
+    print("[INFO] Installed qBittorrent is maintained by its own updater.")
+    print("[INFO] This does not modify downloads, .aria2 files, or credentials.")
+    if ask("Upgrade aria2 using your system package manager? (y/N)", "N").lower() != "y":
+        print("[CANCELLED] Nothing changed.")
+        return
+    if os.name == "nt":
+        winget = tool_path("winget")
+        if not winget:
+            print("[ERROR] Windows App Installer (winget) is unavailable; use Windows Update or install aria2 manually.")
+            return
+        cmd = [winget, "upgrade", "--id", "aria2.aria2", "--exact",
+               "--accept-source-agreements", "--accept-package-agreements", "--silent"]
+        print("[INFO] winget may report no upgrade when the current release is installed.")
+        ok = run(cmd)
+    else:
+        apt = shutil.which("apt-get")
+        sudo = shutil.which("sudo")
+        if not apt or not sudo:
+            print("[ERROR] apt-get/sudo is unavailable; use your distribution package manager.")
+            return
+        ok = run([sudo, apt, "update"]) and run([sudo, apt, "install", "--only-upgrade", "-y", "aria2"])
+    found = aria2_version()
+    print(f"[INFO] aria2 after refresh: {found or 'not detected'}")
+    if found and tuple(map(int, found.split('.'))) < ARIA2_RECOMMENDED_VERSION:
+        print("[WARNING] Your system package manager offers an older aria2 release.")
+        print("[INFO] qBittorrent/libtorrent may handle difficult Torrent swarms or v2 better.")
+    if not ok:
+        print("[WARNING] Package upgrade did not complete; existing downloads are unchanged.")
 
 
 def add_torrent_options(
@@ -542,6 +648,8 @@ def add_torrent_options(
         "--auto-file-renaming=false",
         "--bt-hash-check-seed=false",
         "--bt-remove-unselected-file=false",  # Never automatically delete files.
+        "--bt-tracker-connect-timeout=15",
+        f"--bt-stop-timeout={torrent_idle_timeout()}",
         *torrent_runtime_options(settings),
     ]
     if selected_files is not None:
@@ -1824,9 +1932,9 @@ def torrent_download(selected_source: str | None = None) -> None:
         print("[ERROR] A .torrent file is malformed or not a real torrent. No job started.")
         return
     if "v2" in source_versions:
-        print("[WARNING] BitTorrent v2-only input may be incompatible with aria2.")
+        print("[WARNING] BitTorrent v2-only input is not supported by the aria2 backend.")
         print("[INFO] qBittorrent/libtorrent can handle BitTorrent v2.")
-        if ask("Send these Torrent sources to qBittorrent? (y/N)", "N").lower() == "y":
+        if torrent_engine() == "qbittorrent" or ask("Send these Torrent sources to qBittorrent? (y/N)", "N").lower() == "y":
             handoff_to_qbittorrent(resolved_sources, downloads_dir())
         else:
             print("[CANCELLED] No Torrent job started. Your files were not changed.")
@@ -1834,6 +1942,15 @@ def torrent_download(selected_source: str | None = None) -> None:
     if "hybrid" in source_versions:
         print("[INFO] Hybrid Torrent found; aria2 may use its v1 compatibility data.")
 
+    if torrent_engine() == "qbittorrent":
+        print("[INFO] qBittorrent/libtorrent selected; file transfers will be managed in its window.")
+        handoff_to_qbittorrent(resolved_sources, downloads_dir())
+        return
+
+    version = aria2_version()
+    if version and tuple(map(int, version.split("."))) < ARIA2_RECOMMENDED_VERSION:
+        print(f"[WARNING] aria2 {version} is older than the recommended 1.37.0 release.")
+        print("[INFO] Menu 13 can refresh the Torrent engine.")
     preferences = torrent_preferences()
     concurrent_default = str(min(preferences["torrent_concurrent"], len(resolved_sources)))
     concurrent_raw = ask("Concurrent Torrent jobs (1-10)", concurrent_default)
@@ -1872,8 +1989,11 @@ def torrent_download(selected_source: str | None = None) -> None:
     print(f"[INFO] Download cap: {preferences['torrent_download_limit']} | Upload cap: {preferences['torrent_upload_limit']}")
     print(f"[INFO] Seed time: {preferences['torrent_seed_time']} min | Ratio: {preferences['torrent_seed_ratio']}")
     print(f"[INFO] aria2 log: {output / 'xget-aria2.log'}")
+    timeout = torrent_idle_timeout()
+    print(f"[INFO] No-transfer timeout: {timeout}s" if timeout else "[INFO] Inactivity timeout disabled.")
+    print("[INFO] CN = peer connections; SD = seeders. 0B/s over several minutes may mean no accessible seeders.")
     print("[INFO] Press Ctrl+C to stop; use the same Torrent/Magnet and folder to resume later.")
-    if not run(command):
+    if not run(command, torrent_job=True):
         aria2_torrent_guidance(output / "xget-aria2.log")
 
 
@@ -1920,14 +2040,13 @@ def diagnostics() -> None:
         if path:
             print(f"           {path}")
             if name == "aria2c":
-                try:
-                    version_result = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=5)
-                    found = re.search(r"aria2 version (\d+\.\d+\.\d+)", version_result.stdout)
-                    if found:
-                        print(f"           aria2 version: {found.group(1)}")
-                except (OSError, subprocess.TimeoutExpired):
-                    pass
-    print(f"  {'[OK]' if find_qbittorrent() else '[OPTIONAL]'} qBittorrent  BitTorrent v2 handoff")
+                version = aria2_version(path)
+                print(f"           aria2 version: {version or 'unknown'}")
+                if version and tuple(map(int, version.split('.'))) < ARIA2_RECOMMENDED_VERSION:
+                    print("           [WARNING] Older than recommended 1.37.0; use menu 13 to refresh.")
+    print(f"  {'[OK]' if find_qbittorrent() else '[OPTIONAL]'} qBittorrent  Modern libtorrent backend")
+    print(f"  [INFO] Torrent engine: {torrent_engine()} (menu 12 changes it)")
+    print(f"  [INFO] Inactivity stop: {torrent_idle_timeout()} seconds")
     try:
         import yt_dlp
         from yt_dlp.version import __version__ as ytdlp_version
@@ -1958,6 +2077,7 @@ def youtube_refresh_pip_command() -> list[str]:
         "--upgrade",
         "--pre",
         "yt-dlp[default]",
+        "yt-dlp-ejs",
     ]
 
 
@@ -2075,6 +2195,8 @@ def menu() -> int:
         "9": refresh_youtube_components,
         "10": set_storage_locations,
         "11": configure_torrent_preferences,
+        "12": configure_torrent_engine,
+        "13": refresh_torrent_engine,
     }
     while True:
         clear()
@@ -2095,6 +2217,8 @@ def menu() -> int:
         print("  9. Refresh YouTube components (manual)")
         print(" 10. Set storage locations")
         print(" 11. Set Torrent preferences (limits, seeding, peers)")
+        print(" 12. Choose Torrent engine (aria2 / qBittorrent)")
+        print(" 13. Refresh Torrent engine (manual)")
         print("  0. Exit")
         print("=" * 64)
         choice = ask("Select a menu option")
